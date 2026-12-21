@@ -232,7 +232,14 @@ object Measurements {
           )
             check(
               count.errorPct <= requestErrorPct && !count.slow,
-              s"$endpoint fails in window $window"
+              s"$endpoint fails in window $window" +
+                s"completed=${count.completed.sum()}, " +
+                s"successful=${count.good.sum()}, " +
+                s"errorPct=${count.errorPct}%, " +
+                s"p95=${count.percentile(.95)}ms " +
+                s"(limit=${Settings.p95}ms), " +
+                s"p99=${count.percentile(.99)}ms " +
+                s"(limit=${Settings.p99}ms)"
             )
         }
       } else {
