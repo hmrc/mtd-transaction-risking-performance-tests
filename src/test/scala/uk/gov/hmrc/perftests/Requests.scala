@@ -88,19 +88,22 @@ object Requests {
           override val name: String = s"record-$endpoint"
 
           override def execute(session: Session): Unit = {
-            val elapsed = session("latency").asOption[Int].getOrElse(
-              ((System.nanoTime() - session("requestStart").as[Long]) /
-                1000000).toInt
-            )
+            val elapsed = session("latency")
+              .asOption[Int]
+              .getOrElse(
+                ((System.nanoTime() - session("requestStart").as[Long]) /
+                  1000000).toInt
+              )
 
-            if (Settings.experiment) Measurements.finish(
-              session("phase").as[String],
-              endpoint,
-              session("consumer").as[String],
-              session("httpStatus").asOption[Int].getOrElse(0),
-              !session.isFailed,
-              elapsed
-            )
+            if (Settings.experiment)
+              Measurements.finish(
+                session("phase").as[String],
+                endpoint,
+                session("consumer").as[String],
+                session("httpStatus").asOption[Int].getOrElse(0),
+                !session.isFailed,
+                elapsed
+              )
 
             next ! session
           }
@@ -114,9 +117,7 @@ object Requests {
       .body(ElFileBody("feedback.json"))
       .asJson
       .check(
-        status.in((session: Session) =>
-          Seq(200, session("allowedStatus").as[Int])
-        )
+        status.in((session: Session) => Seq(200, session("allowedStatus").as[Int]))
       )
       .checkIf((response, _) => response.status.code == 200)(
         header("X-CorrelationId").exists,
@@ -127,8 +128,7 @@ object Requests {
         jsonPath("$.reportId").saveAs("reportId"),
         jsonPath("$.englishFeedback").ofType[Seq[Any]].exists,
         jsonPath("$.welshFeedback").ofType[Seq[Any]].exists,
-        jsonPath("$..itemNumber")
-          .findAll
+        jsonPath("$..itemNumber").findAll
           .transform(_.forall(_.matches("[0-9]{1,3}")))
           .is(true)
       )
@@ -138,14 +138,12 @@ object Requests {
           .transform(_.matches(correlationPattern))
           .is(true),
         jsonPath("$.correlationId").saveAs("correlationId"),
-        jsonPath("$..itemNumber")
-          .findAll
+        jsonPath("$..itemNumber").findAll
           .transform(_.exists(_ != "0"))
           .is(true)
       )
       .checkIf((response, _) => response.status.code == 200 && noFeedback)(
-        jsonPath("$..itemNumber")
-          .findAll
+        jsonPath("$..itemNumber").findAll
           .transform(_.forall(_ == "0"))
           .is(true),
         jsonPath("$.correlationId").notExists
@@ -160,23 +158,24 @@ object Requests {
 
   def acknowledge: ChainBuilder = {
     val request = post(
-          "acknowledgement",
-          "/acknowledge/#{vrn}/#{reportId}/#{correlationId}"
-        )
-          .queryParam("presentedDateTime", _ => Instant.now().toString)
-          .check(status.is(204))
+      "acknowledgement",
+      "/acknowledge/#{vrn}/#{reportId}/#{correlationId}"
+    )
+      .queryParam("presentedDateTime", _ => Instant.now().toString)
+      .check(status.is(204))
 
     if (Settings.experiment)
-        exec(begin("acknowledgement")).exec(request).exec(finish("acknowledgement"))
-      else exec(request)
-    }
+      exec(begin("acknowledgement")).exec(request).exec(finish("acknowledgement"))
+    else exec(request)
+  }
 
   def prepare(consumer: String): ChainBuilder = exec { session =>
     session
       .set("consumer", consumer)
       .set(
         "phase",
-        session("phase").asOption[String]
+        session("phase")
+          .asOption[String]
           .getOrElse(if (Settings.smoke) "smoke" else "run")
       )
       .set(
@@ -188,7 +187,7 @@ object Requests {
         Authentication.header(
           session("vrn").as[String],
           session("tokenEnv").asOption[String].getOrElse("")
+        )
       )
-    )
   }
 }

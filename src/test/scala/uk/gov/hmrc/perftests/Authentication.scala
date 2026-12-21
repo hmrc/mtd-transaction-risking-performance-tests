@@ -9,16 +9,18 @@ import scala.util.control.NonFatal
 import java.io.IOException
 
 object Authentication {
-  private val tokens = new ConcurrentHashMap[String, String]()
-  @volatile private var problem: Option[String] = None
+  private val tokens                                      = new ConcurrentHashMap[String, String]()
+  @volatile private var problem: Option[String]           = None
   private var refresher: Option[ScheduledExecutorService] = None
-  private def newClient(): HttpClient =
-    HttpClient.newBuilder()
+  private def newClient(): HttpClient                     =
+    HttpClient
+      .newBuilder()
       .connectTimeout(Duration.ofSeconds(10))
       .build()
-  @volatile private var client = newClient()
+  @volatile private var client                            = newClient()
   private def ioFailureDetail(error: IOException): String =
-    Iterator.iterate[Throwable](error)(_.getCause)
+    Iterator
+      .iterate[Throwable](error)(_.getCause)
       .takeWhile(_ != null)
       .take(6)
       .map(_.getClass.getSimpleName)
@@ -26,7 +28,7 @@ object Authentication {
   private def sendLogin(
     request: HttpRequest,
     attempt: Int = 1
-  ): HttpResponse[Void] = {
+  ): HttpResponse[Void] =
     try client.send(request, HttpResponse.BodyHandlers.discarding())
     catch {
       case error: IOException if attempt < 3 =>
@@ -43,17 +45,17 @@ object Authentication {
         )
         throw error
     }
-  }
 
   def externalToken(variable: String): String = {
     val token = sys.env.getOrElse(variable, "").trim
-    require(token.nonEmpty && !token.startsWith("Bearer "),
-      s"Consumer quota tests need a raw OAuth token in environment variable $variable")
+    require(
+      token.nonEmpty && !token.startsWith("Bearer "),
+      s"Consumer quota tests need a raw OAuth token in environment variable $variable"
+    )
     s"Bearer $token"
   }
 
-  def check(): Unit = require(problem.isEmpty,
-    problem.getOrElse("") + "; this run cannot establish API capacity")
+  def check(): Unit = require(problem.isEmpty, problem.getOrElse("") + "; this run cannot establish API capacity")
 
   def header(vrn: String, tokenEnv: String): String = {
     check()
@@ -70,7 +72,8 @@ object Authentication {
         "identifiers":[{"key":"VRN","value":"$vrn"}]}]
   }"""
 
-    val request = HttpRequest.newBuilder(URI.create(Common.loginUrl))
+    val request = HttpRequest
+      .newBuilder(URI.create(Common.loginUrl))
       .timeout(Duration.ofSeconds(Settings.timeout))
       .header("Content-Type", "application/json")
       .POST(HttpRequest.BodyPublishers.ofString(body))
@@ -95,43 +98,49 @@ object Authentication {
       users.foreach { case (vrn, cred) => login(vrn, cred) }
 
       val interval = Settings.seconds("authRefreshSeconds", 600)
-      val executor = Executors.newSingleThreadScheduledExecutor((task: Runnable) => {
+      val executor = Executors.newSingleThreadScheduledExecutor { (task: Runnable) =>
         val thread = new Thread(task, "test-login-refresh")
         thread.setDaemon(true)
         thread
-      })
+      }
 
       refresher = Some(executor)
-      executor.scheduleWithFixedDelay(new Runnable {
-        override def run(): Unit = if (problem.isEmpty) {
-          try {
-            println("Test login renewal started")
-            users.foreach { case (vrn, cred) => login(vrn, cred)}
-            println("Test login renewal succeeded")
-          }
-          catch {
-            case NonFatal(error) =>
-              val message = Option(error.getMessage).getOrElse("")
+      executor.scheduleWithFixedDelay(
+        new Runnable {
+          override def run(): Unit = if (problem.isEmpty) {
+            try {
+              println("Test login renewal started")
+              users.foreach { case (vrn, cred) => login(vrn, cred) }
+              println("Test login renewal succeeded")
+            } catch {
+              case NonFatal(error) =>
+                val message = Option(error.getMessage).getOrElse("")
 
-              val safeDetail =
-                if (message.matches(
-                  "requirement failed: Test login failed: HTTP [0-9]{3}"
-                ))
-                  message.stripPrefix("requirement failed: ")
-                else if (
-                  message ==
-                    "requirement failed: Test login returned no valid Authorization header"
-                )
-                  "Test login returned no valid Authorization header"
-                else
-                  error.getClass.getSimpleName
+                val safeDetail =
+                  if (
+                    message.matches(
+                      "requirement failed: Test login failed: HTTP [0-9]{3}"
+                    )
+                  )
+                    message.stripPrefix("requirement failed: ")
+                  else if (
+                    message ==
+                      "requirement failed: Test login returned no valid Authorization header"
+                  )
+                    "Test login returned no valid Authorization header"
+                  else
+                    error.getClass.getSimpleName
 
-              val failure = s"Test login refresh failed: $safeDetail"
-              problem = Some(failure)
-              System.err.println(failure)
+                val failure = s"Test login refresh failed: $safeDetail"
+                problem = Some(failure)
+                System.err.println(failure)
+            }
           }
-        }
-      }, interval, interval, TimeUnit.SECONDS)
+        },
+        interval,
+        interval,
+        TimeUnit.SECONDS
+      )
 
       println(s"Created ${users.size} test session(s); refresh interval ${interval}s. Tokens are not logged.")
     }
@@ -139,4 +148,3 @@ object Authentication {
 
   def close(): Unit = refresher.foreach(_.shutdownNow())
 }
-

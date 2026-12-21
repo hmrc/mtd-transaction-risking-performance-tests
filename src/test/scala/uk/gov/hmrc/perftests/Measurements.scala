@@ -25,25 +25,25 @@ import scala.jdk.CollectionConverters._
 object Measurements {
 
   case class Plan(
-     phase: String,
-     consumer: String,
-     seconds: Int,
-     rps: Double,
-     policy: String,
-     expected: Map[String, Long]
+    phase: String,
+    consumer: String,
+    seconds: Int,
+    rps: Double,
+    policy: String,
+    expected: Map[String, Long]
   ) {
-    val id: String = s"$phase.$consumer"
+    val id: String             = s"$phase.$consumer"
     val expectedRequests: Long = expected.values.sum
   }
 
   private class Counts {
-    val started = new LongAdder
+    val started   = new LongAdder
     val completed = new LongAdder
-    val good = new LongAdder
+    val good      = new LongAdder
     val badChecks = new LongAdder
 
     val statuses = new ConcurrentHashMap[Int, LongAdder]()
-    val latency = new ConcurrentHashMap[Int, LongAdder]()
+    val latency  = new ConcurrentHashMap[Int, LongAdder]()
 
     def status(code: Int): Long =
       Option(statuses.get(code)).fold(0L)(_.sum())
@@ -54,12 +54,15 @@ object Measurements {
 
     def percentile(q: Double): Int = {
       val target = math.ceil(good.sum() * q).toLong
-      var seen = 0L
+      var seen   = 0L
 
-      latency.asScala.toSeq.sortBy(_._1).find { case (_, count) =>
-        seen += count.sum()
-         seen >= target
-      }.fold(0)(_._1)
+      latency.asScala.toSeq
+        .sortBy(_._1)
+        .find { case (_, count) =>
+          seen += count.sum()
+          seen >= target
+        }
+        .fold(0)(_._1)
     }
 
     def slow: Boolean =
@@ -68,8 +71,8 @@ object Measurements {
   }
 
   private class Run(val plan: Plan) {
-    val first = new AtomicLong()
-    val last = new AtomicLong()
+    val first  = new AtomicLong()
+    val last   = new AtomicLong()
     val counts = new ConcurrentHashMap[(String, Int), Counts]()
 
     def actualSeconds: Double =
@@ -80,8 +83,8 @@ object Measurements {
       math.max(plan.seconds.toDouble, actualSeconds)
 
     def totals: Seq[(String, Counts)] =
-      counts.asScala.toSeq.collect {
-        case ((endpoint, -1), count) => endpoint -> count
+      counts.asScala.toSeq.collect { case ((endpoint, -1), count) =>
+        endpoint -> count
       }
 
     def sum(value: Counts => Long): Long =
@@ -110,16 +113,18 @@ object Measurements {
     }
   }
 
-  private val runs = new ConcurrentHashMap[String, Run]()
-  private val order = new CopyOnWriteArrayList[Run]()
-  private val decisions = new ConcurrentHashMap[String, String]()
+  private val runs        = new ConcurrentHashMap[String, Run]()
+  private val order       = new CopyOnWriteArrayList[Run]()
+  private val decisions   = new ConcurrentHashMap[String, String]()
   private val statusCodes = Seq(0, 200, 204, 429, 500, 503)
 
   private val requestErrorPct =
-    Settings.readProperty(
-      "perftest.requestPercentageFailureThreshold",
-      "1"
-    ).toDouble
+    Settings
+      .readProperty(
+        "perftest.requestPercentageFailureThreshold",
+        "1"
+      )
+      .toDouble
 
   require(
     requestErrorPct.isFinite &&
@@ -143,7 +148,8 @@ object Measurements {
   }
 
   def start(phase: String, endpoint: String, consumer: String): Unit =
-    runs.get(s"$phase.$consumer")
+    runs
+      .get(s"$phase.$consumer")
       .buckets(endpoint)
       .foreach(_.started.increment())
 
@@ -178,7 +184,7 @@ object Measurements {
   def capacityRequests: Seq[(String, String)] =
     order.asScala.toVector
       .filter(_.plan.phase.startsWith("capacity-"))
-      .flatMap{ run =>
+      .flatMap { run =>
         run.plan.expected.keys.map { endpoint =>
           val groupName =
             if (endpoint == "acknowledgement") "acknowledge"
@@ -192,9 +198,9 @@ object Measurements {
     val failures = order.asScala
       .filter(_.plan.phase == phase)
       .flatMap { run =>
-        val plan = run.plan
+        val plan    = run.plan
         val warming = phase == CapacityWarmup
-        val errors = Vector.newBuilder[String]
+        val errors  = Vector.newBuilder[String]
 
         def check(ok: Boolean, reason: String): Unit =
           if (!ok) errors += s"${plan.id}: $reason"
@@ -229,7 +235,7 @@ object Measurements {
           check(
             Settings.smoke ||
               run.started / run.seconds >=
-            .95 * plan.expectedRequests / plan.seconds,
+              .95 * plan.expectedRequests / plan.seconds,
             "acheieved request rate below plan; inspect drain time"
           )
 
@@ -241,24 +247,24 @@ object Measurements {
           }
 
           run.counts.asScala.foreach { case ((endpoint, window), count) =>
-          if (
-            window >= 0 &&
+            if (
+              window >= 0 &&
               (window + 1) * Settings.window <= run.actualSeconds &&
               count.completed.sum() >= 20
-          )
-            check(
-              count.errorPct <= requestErrorPct && (warming || !count.slow),
-              s"$endpoint fails in window $window" +
-                s"completed=${count.completed.sum()}, " +
-                s"successful=${count.good.sum()}, " +
-                s"errorPct=${count.errorPct}%, " +
-                s"p95=${count.percentile(.95)}ms " +
-                s"(limit=${Settings.p95}ms), " +
-                s"p99=${count.percentile(.99)}ms " +
-                s"(limit=${Settings.p99}ms)"
             )
-        }
-      } else {
+              check(
+                count.errorPct <= requestErrorPct && (warming || !count.slow),
+                s"$endpoint fails in window $window" +
+                  s"completed=${count.completed.sum()}, " +
+                  s"successful=${count.good.sum()}, " +
+                  s"errorPct=${count.errorPct}%, " +
+                  s"p95=${count.percentile(.95)}ms " +
+                  s"(limit=${Settings.p95}ms), " +
+                  s"p99=${count.percentile(.99)}ms " +
+                  s"(limit=${Settings.p99}ms)"
+              )
+          }
+        } else {
           val rejected =
             run.sum(_.status(if (plan.policy == "downstream") 500 else 429))
 
@@ -276,9 +282,9 @@ object Measurements {
 
         println(
           f"${plan.id}: target=${plan.rps}%.2f " +
-          f"actual=${run.started / run.seconds}%.2f " +
-          f"goodput=${run.good / run.seconds}%.2f RPS; " +
-          f"requests=${run.started}; seconds=${run.seconds}%.2f"
+            f"actual=${run.started / run.seconds}%.2f " +
+            f"goodput=${run.good / run.seconds}%.2f RPS; " +
+            f"requests=${run.started}; seconds=${run.seconds}%.2f"
         )
 
         errors.result()
@@ -308,32 +314,32 @@ object Measurements {
     val all = order.asScala.toVector
 
     val metrics = all.flatMap { run =>
-      run.counts.asScala.toSeq.sortBy(_._1).map {
-        case ((endpoint, window), count) =>
-          val seconds =
-            if (window == -1) run.seconds
-            else math.max(
+      run.counts.asScala.toSeq.sortBy(_._1).map { case ((endpoint, window), count) =>
+        val seconds =
+          if (window == -1) run.seconds
+          else
+            math.max(
               .001,
               math.min(Settings.window, run.seconds - window * Settings.window)
             )
 
-          Seq[Any](
-            run.plan.phase,
-            run.plan.consumer,
-            endpoint,
-            window,
-            seconds,
-            run.plan.rps,
-            run.plan.policy,
-            count.started.sum(),
-            count.completed.sum(),
-            count.good.sum(),
-            count.badChecks.sum()
-          ) ++ statusCodes.map(count.status) ++ Seq(
-            count.completed.sum() - statusCodes.map(count.status).sum,
-            count.percentile(.95),
-            count.percentile(.99)
-          )
+        Seq[Any](
+          run.plan.phase,
+          run.plan.consumer,
+          endpoint,
+          window,
+          seconds,
+          run.plan.rps,
+          run.plan.policy,
+          count.started.sum(),
+          count.completed.sum(),
+          count.good.sum(),
+          count.badChecks.sum()
+        ) ++ statusCodes.map(count.status) ++ Seq(
+          count.completed.sum() - statusCodes.map(count.status).sum,
+          count.percentile(.95),
+          count.percentile(.99)
+        )
       }
     }
 
@@ -367,7 +373,7 @@ object Measurements {
           .getOrElse(if (run.started == 0) "NOT_RUN" else "NOT_ASSESSED")
 
         val feedback = run.goodFor("feedback")
-        val ack = run.goodFor("acknowledgement")
+        val ack      = run.goodFor("acknowledgement")
 
         Seq[Any](
           phase,
@@ -397,8 +403,8 @@ object Measurements {
 
     lines(
       "decisions.txt",
-      decisions.asScala.toSeq.sortBy(_._1).map{
-        case (phase, result) => s"$phase: $result"
+      decisions.asScala.toSeq.sortBy(_._1).map { case (phase, result) =>
+        s"$phase: $result"
       }
     )
 
@@ -412,56 +418,55 @@ object Measurements {
         phases.find(p => decisions.containsKey(p) && decisions.get(p) != "PASS")
 
       val previous =
-        phases.takeWhile(p => Option(decisions.get(p)).contains("PASS"))
-          .lastOption.getOrElse("none")
+        phases.takeWhile(p => Option(decisions.get(p)).contains("PASS")).lastOption.getOrElse("none")
 
       val outcome =
         if (failed.nonEmpty) "ACCEPTANCE_CRITERIA_BREACHED"
         else if (
           phases.nonEmpty &&
-            phases.forall(p => Option(decisions.get(p)).contains("PASS"))
+          phases.forall(p => Option(decisions.get(p)).contains("PASS"))
         ) "LIMIT_NOT_REACHED"
         else "INCOMPLETE"
 
-        val summary = Seq(
-          s"outcome=$outcome",
-          s"last_passing_stage=$previous",
-          s"first_failing_stage=${failed.getOrElse("none")}",
-          s"cumulative_measured_requests=$cumulative",
-          "Use stage-summary.csv for measured RPS/volumes",
-          "NRS/RSD counts are expected events, not observed deliveries"
-        )
+      val summary = Seq(
+        s"outcome=$outcome",
+        s"last_passing_stage=$previous",
+        s"first_failing_stage=${failed.getOrElse("none")}",
+        s"cumulative_measured_requests=$cumulative",
+        "Use stage-summary.csv for measured RPS/volumes",
+        "NRS/RSD counts are expected events, not observed deliveries"
+      )
 
-        lines("capacity-summary.txt", summary)
-        summary.foreach(println)
-      }
-
-      println(s"Performance evidence: ${Settings.out.toAbsolutePath}")
+      lines("capacity-summary.txt", summary)
+      summary.foreach(println)
     }
 
-    private def writeSettings(): Unit =
-      lines(
-        "run.properties",
-        Seq(
-          s"profile=${Settings.profile}",
-          s"topology=${Settings.topology}",
-          s"p95Ms=${Settings.p95}",
-          s"p99Ms=${Settings.p99}",
-          s"maxErrorPct=${Settings.errorPct}",
-          s"maxRequestErrorPct=$requestErrorPct",
-          s"windowSeconds=${Settings.window}",
-          s"loadPercentage=${Settings.readProperty("perftest.loadPercentage", "100")}",
-          s"demand=${Workload.target.name}",
-          s"baseTargetApiRps=${Workload.target.apiRps}",
-          s"baseTargetNrsEventsPerSecond=${Workload.target.nrsRps}",
-          s"annualReturns=${Workload.annualReturns}",
-          s"uptake=${Workload.target.uptake}",
-          s"feedbackFraction=${Workload.feedbackFraction}",
-          s"feedbackIterations=${Workload.feedbackIterations}",
-          s"noFeedbackIterations=${Workload.noFeedbackIterations}",
-          s"peakMonthFraction=${Workload.peakMonthFraction}",
-          s"peakWindowHours=${Workload.peakWindowHours}",
-          "asyncEventCounts=expected-from-successful-api-responses-not-observed-deliveries"
-        )
+    println(s"Performance evidence: ${Settings.out.toAbsolutePath}")
+  }
+
+  private def writeSettings(): Unit =
+    lines(
+      "run.properties",
+      Seq(
+        s"profile=${Settings.profile}",
+        s"topology=${Settings.topology}",
+        s"p95Ms=${Settings.p95}",
+        s"p99Ms=${Settings.p99}",
+        s"maxErrorPct=${Settings.errorPct}",
+        s"maxRequestErrorPct=$requestErrorPct",
+        s"windowSeconds=${Settings.window}",
+        s"loadPercentage=${Settings.readProperty("perftest.loadPercentage", "100")}",
+        s"demand=${Workload.target.name}",
+        s"baseTargetApiRps=${Workload.target.apiRps}",
+        s"baseTargetNrsEventsPerSecond=${Workload.target.nrsRps}",
+        s"annualReturns=${Workload.annualReturns}",
+        s"uptake=${Workload.target.uptake}",
+        s"feedbackFraction=${Workload.feedbackFraction}",
+        s"feedbackIterations=${Workload.feedbackIterations}",
+        s"noFeedbackIterations=${Workload.noFeedbackIterations}",
+        s"peakMonthFraction=${Workload.peakMonthFraction}",
+        s"peakWindowHours=${Workload.peakWindowHours}",
+        "asyncEventCounts=expected-from-successful-api-responses-not-observed-deliveries"
       )
+    )
 }
