@@ -173,11 +173,27 @@ object Measurements {
   def hasFailures: Boolean =
     decisions.values().asScala.exists(_ != "PASS")
 
+  val CapacityWarmup = "warmup-ramp"
+
+  def capacityRequests: Seq[(String, String)] =
+    order.asScala.toVector
+      .filter(_.plan.phase.startsWith("capacity-"))
+      .flatMap{ run =>
+        run.plan.expected.keys.map { endpoint =>
+          val groupName =
+            if (endpoint == "acknowledgement") "acknowledge"
+            else endpoint
+
+          groupName -> s"${run.plan.id}.$endpoint"
+        }
+      }
+
   def assess(phase: String): Boolean = {
     val failures = order.asScala
       .filter(_.plan.phase == phase)
       .flatMap { run =>
         val plan = run.plan
+        val warming = phase == CapacityWarmup
         val errors = Vector.newBuilder[String]
 
         def check(ok: Boolean, reason: String): Unit =
@@ -197,7 +213,7 @@ object Measurements {
         }
 
         check(
-          !run.totals.exists(_._2.slow),
+          warming || !run.totals.exists(_._2.slow),
           "successful-response latency exceeds SLO"
         )
 
@@ -231,7 +247,7 @@ object Measurements {
               count.completed.sum() >= 20
           )
             check(
-              count.errorPct <= requestErrorPct && !count.slow,
+              count.errorPct <= requestErrorPct && (warming || !count.slow),
               s"$endpoint fails in window $window" +
                 s"completed=${count.completed.sum()}, " +
                 s"successful=${count.good.sum()}, " +
@@ -342,7 +358,8 @@ object Measurements {
 
     val stages = all.map(_.plan.phase).distinct.flatMap { phase =>
       val phaseRuns = all.filter(_.plan.phase == phase)
-      cumulative += phaseRuns.map(_.started).sum
+      if (phase != CapacityWarmup)
+        cumulative += phaseRuns.map(_.started).sum
 
       phaseRuns.map { run =>
         val decision = Option(decisions.get(phase))
@@ -410,7 +427,7 @@ object Measurements {
           s"outcome=$outcome",
           s"last_passing_stage=$previous",
           s"first_failing_stage=${failed.getOrElse("none")}",
-          s"cumulative_measured_requests=${all.map(_.started).sum}",
+          s"cumulative_measured_requests=$cumulative",
           "Use stage-summary.csv for measured RPS/volumes",
           "NRS/RSD counts are expected events, not observed deliveries"
         )

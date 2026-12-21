@@ -95,9 +95,26 @@ class STRSimulation extends PerformanceTestRunner {
 
     if (c.smoke)
       result.assertions(global.allRequests.count.is(selected.indices.map(cost).sum.toLong))
-    else result.assertions(
+    else if (c.label == "capacity") {
+      val checks = Measurements.capacityRequests.flatMap{
+        case (groupName, requestName) =>
+          val request = details(groupName / requestName)
+
+          Seq(
+            request.responseTime.percentile(95).lte(c.p95.toInt),
+            request.responseTime.percentile(99).lte(c.p99.toInt),
+          )
+      }
+
+      require(
+        checks.nonEmpty,
+        "No measure capacity requests defined"
+      )
+
+      result.assertions(checks: _*)
+    } else result.assertions(
       forAll.responseTime.percentile(95).lte(c.p95.toInt),
-      forAll.responseTime.percentile(99).lte(c.p99.toInt)
+      forAll.responseTime.percentile(99).lte(c.p99.toInt),
     )
   }
 
@@ -163,9 +180,61 @@ class STRSimulation extends PerformanceTestRunner {
         val ceiling = c.number("capacityCeiling", 2)
         require(start <= ceiling && (ceiling - start) / step <= 100, "Use at most 101 capacity stages")
 
-        Iterator.iterate(start)(_ + step).takeWhile(_ <= ceiling + 1e-9).toVector.zipWithIndex.flatMap {
-          case (factor, i) => stage(f"capacity-${i+1}%03d", rates.map(_ * factor), duration)
+        val name = Measurements.CapacityWarmup
+
+        val endRates = rates.map(_ * start)
+
+        val peak = endRates.indices.map { i =>
+          endRates(i) * cost(i)
+        }.sum
+
+        val initial = endRates.map(_ / math.max(1d, peak))
+
+        val mean = endRates.indices.map { i =>
+          (initial(i) + endRates(i)) / 2
         }
+
+        plan(
+          name,
+          mean,
+          rampUpTime.toSeconds.toInt,
+          "success"
+        )
+
+        val warmup = journeys.zipWithIndex.map {
+          case (journey, i) =>
+            scenario(s"$name.${selected(i).id}")
+            .exec(s =>
+              s.set("phase", name)
+                .set("allowedStatus", 200)
+            )
+            .exec(journey.builder)
+            .inject(
+              rampUsersPerSec(initial(i))
+                .to(endRates(i))
+                .during(rampUpTime)
+            )
+        }
+
+        println(
+          f"Capacity warm-up: ${rampUpTime.toSeconds}%ds to $peak%.2f combined RPS"
+        )
+
+        val measured = Iterator
+          .iterate(start)(_ + step)
+          .takeWhile(_ <= ceiling + 1e-9)
+          .toVector
+          .zipWithIndex
+          .flatMap {
+            case (factor, i) =>
+              stage(
+                f"capacity-${i + 1}%03d",
+                rates.map(_ * factor),
+                duration
+              )
+          }
+
+        Seq(warmup, Seq(gate(name))) ++ measured
     case "consumer-limits" =>
       val window = c.seconds("limitWindowSeconds", 0)
       val seconds = math.max(duration, window * 3)
